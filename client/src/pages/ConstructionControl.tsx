@@ -466,7 +466,8 @@ export default function ConstructionControl() {
   return (
     <div className="min-h-screen bg-background text-foreground font-sans p-4 md:p-8 max-w-[1600px] mx-auto space-y-8">
       {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-border pb-6">
+      <header className="relative flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-border pb-6">
+        <p className="absolute top-0 right-0 text-xs text-muted-foreground">Realizado por: Daniela Irias</p>
         <div className="flex flex-col gap-2">
           <h1 className="text-3xl font-bold tracking-tight text-primary">Control de Obras</h1>
           <div className="flex items-center gap-2">
