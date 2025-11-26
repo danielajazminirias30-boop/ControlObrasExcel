@@ -17,7 +17,9 @@ import {
   Download,
   FolderPlus,
   FolderOpen,
-  AlertOctagon
+  AlertOctagon,
+  Zap,
+  ZapOff
 } from 'lucide-react';
 import { 
   Card, 
@@ -745,6 +747,22 @@ export default function ConstructionControl() {
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end">
                                         <DropdownMenuItem 
+                                            onClick={() => updateActivity(category.name, activity.id, { urgent: !activity.urgent })}
+                                        >
+                                            {activity.urgent ? (
+                                                <>
+                                                    <ZapOff className="mr-2 h-4 w-4 text-yellow-600" />
+                                                    Remover Urgencia
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Zap className="mr-2 h-4 w-4 text-yellow-600" />
+                                                    Marcar como Urgente
+                                                </>
+                                            )}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem 
                                             className="text-red-600 focus:text-red-600"
                                             onClick={() => handleDeleteActivity(category.name, activity.id)}
                                         >
@@ -856,13 +874,20 @@ export default function ConstructionControl() {
           <Card>
             <CardHeader>
               <CardTitle>Actividades Pendientes</CardTitle>
-              <CardDescription>Listado de tareas por iniciar o en proceso</CardDescription>
+              <CardDescription>Listado de tareas por iniciar o en proceso - Prioridades al inicio</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="space-y-8">
                 {filteredCategories.map(cat => {
                   const pendingActs = cat.activities.filter(a => a.status !== 'completed');
                   if (pendingActs.length === 0) return null;
+                  
+                  // Sort to show urgent items first
+                  const sortedActs = [...pendingActs].sort((a, b) => {
+                    if (a.urgent && !b.urgent) return -1;
+                    if (!a.urgent && b.urgent) return 1;
+                    return 0;
+                  });
                   
                   return (
                     <div key={cat.name} className="space-y-4">
@@ -871,12 +896,20 @@ export default function ConstructionControl() {
                         <Badge variant="secondary">{pendingActs.length}</Badge>
                       </h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {pendingActs.map(act => (
-                          <div key={act.id} className="p-4 rounded-lg border border-border bg-card hover:shadow-md transition-shadow relative overflow-hidden">
-                            <div className={`absolute left-0 top-0 bottom-0 w-1 ${act.status === 'stopped' ? 'bg-red-500' : 'bg-blue-500'}`} />
+                        {sortedActs.map(act => (
+                          <div key={act.id} className={`p-4 rounded-lg border hover:shadow-md transition-shadow relative overflow-hidden ${
+                            act.urgent ? 'border-yellow-400 bg-yellow-50 dark:bg-yellow-950/20' : 'border-border bg-card'
+                          }`}>
+                            <div className={`absolute left-0 top-0 bottom-0 w-1 ${
+                              act.urgent ? 'bg-yellow-500' : 
+                              act.status === 'stopped' ? 'bg-red-500' : 'bg-blue-500'
+                            }`} />
                             <div className="flex justify-between items-start mb-2 pl-2">
-                              <span className="text-xs font-mono text-muted-foreground">#{act.id}</span>
-                              <Badge variant={act.status === 'stopped' ? 'destructive' : 'secondary'}>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-mono text-muted-foreground">#{act.id}</span>
+                                {act.urgent && <Zap className="w-4 h-4 text-yellow-600" />}
+                              </div>
+                              <Badge variant={act.status === 'stopped' ? 'destructive' : act.urgent ? 'default' : 'secondary'} className={act.urgent ? 'bg-yellow-500' : ''}>
                                 {act.status === 'stopped' ? 'Detenida' : act.progress > 0 ? `${act.progress}%` : 'Pendiente'}
                               </Badge>
                             </div>

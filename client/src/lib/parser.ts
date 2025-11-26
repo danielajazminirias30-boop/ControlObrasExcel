@@ -79,9 +79,18 @@ export const parseActivities = (text: string): CategoryGroup[] => {
         activityName = activityName.substring(currentCatClean.length).trim();
     }
     
-    // Remove "De muros y cajillos" prefix specifically for that category
-    if (currentCatClean.includes('Acabado')) {
-        activityName = activityName.replace(/^De\s+muros\s+y\s+cajillos\s+/, '');
+    // Remove known prefixes for specific categories
+    const prefixesToRemove: Record<string, string[]> = {
+        'Acabado': ['De muros y cajillos', 'de muros y cajillos'],
+    };
+    
+    for (const [catKeyword, prefixes] of Object.entries(prefixesToRemove)) {
+        if (currentCatClean.includes(catKeyword)) {
+            for (const prefix of prefixes) {
+                const regex = new RegExp(`^${prefix}\\s+`, 'i');
+                activityName = activityName.replace(regex, '');
+            }
+        }
     }
     
     activityName = activityName.replace(/^y\s+/, '');
