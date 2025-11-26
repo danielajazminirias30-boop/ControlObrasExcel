@@ -110,11 +110,23 @@ export default function ConstructionControl() {
   const [newIssueOpen, setNewIssueOpen] = useState(false);
   const [newIssueData, setNewIssueData] = useState<Partial<Issue>>({ severity: 50 });
   
-  const weeklySummaryRef = useRef<HTMLDivElement>(null);
+  const progressChartRef = useRef<HTMLDivElement>(null);
+  const riskChartRef = useRef<HTMLDivElement>(null);
+  const issuesTableRef = useRef<HTMLDivElement>(null);
 
-  const currentProject = useMemo(() => 
-    projects.find(p => p.id === currentProjectId), 
-  [projects, currentProjectId]);
+  const downloadSection = async (ref: React.RefObject<HTMLDivElement>, filename: string) => {
+    if (ref.current) {
+      try {
+        const dataUrl = await htmlToImage.toPng(ref.current, { backgroundColor: '#ffffff' });
+        const link = document.createElement('a');
+        link.download = `${filename}-${format(new Date(), 'yyyy-MM-dd')}.png`;
+        link.href = dataUrl;
+        link.click();
+      } catch (error) {
+        console.error('Error downloading image', error);
+      }
+    }
+  };
 
   useEffect(() => {
     const initData = async () => {
@@ -452,8 +464,11 @@ export default function ConstructionControl() {
   return (
     <div className="min-h-screen bg-background text-foreground font-sans p-4 md:p-8 max-w-[1600px] mx-auto space-y-8">
       {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-border pb-6">
-        <div className="flex flex-col gap-2">
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-border pb-6 relative">
+        <div className="absolute top-0 right-0 text-xs text-muted-foreground font-medium">
+            Realizado por: Daniela Irias
+        </div>
+        <div className="flex flex-col gap-2 mt-4 md:mt-0">
           <h1 className="text-3xl font-bold tracking-tight text-primary">Control de Obras</h1>
           <div className="flex items-center gap-2">
              <Select value={currentProjectId || ''} onValueChange={setCurrentProjectId}>
@@ -736,10 +751,15 @@ export default function ConstructionControl() {
         {/* Dashboard Tab */}
         <TabsContent value="dashboard" className="space-y-6 animate-in fade-in-50 duration-500">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <Card className="col-span-1 md:col-span-2 lg:col-span-2">
-              <CardHeader>
-                <CardTitle>Progreso por Categoría</CardTitle>
-                <CardDescription>Avance porcentual de cada fase de la obra</CardDescription>
+            <Card className="col-span-1 md:col-span-2 lg:col-span-2" ref={progressChartRef}>
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                    <CardTitle>Progreso por Categoría</CardTitle>
+                    <CardDescription>Avance porcentual de cada fase de la obra</CardDescription>
+                </div>
+                <Button variant="ghost" size="icon" onClick={() => downloadSection(progressChartRef, 'progreso-categoria')}>
+                    <Download className="w-4 h-4" />
+                </Button>
               </CardHeader>
               <CardContent className="h-[500px]">
                 <ResponsiveContainer width="100%" height="100%">
@@ -770,7 +790,7 @@ export default function ConstructionControl() {
                         Semana del {format(weeklySummary.start, 'dd/MM')} al {format(weeklySummary.end, 'dd/MM')}
                     </CardDescription>
                 </div>
-                <Button variant="ghost" size="icon" onClick={downloadSummary}>
+                <Button variant="ghost" size="icon" onClick={() => downloadSection(weeklySummaryRef, 'resumen-semanal')}>
                     <Download className="w-4 h-4" />
                 </Button>
               </CardHeader>
@@ -880,65 +900,70 @@ export default function ConstructionControl() {
         {/* Issues Tab */}
         <TabsContent value="issues" className="space-y-6 animate-in fade-in-50 duration-500">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="md:col-span-2">
+                <Card className="md:col-span-2" ref={issuesTableRef}>
                     <CardHeader className="flex flex-row items-center justify-between">
                         <div>
                             <CardTitle>Registro de Contratiempos</CardTitle>
                             <CardDescription>Historial de problemas y soluciones</CardDescription>
                         </div>
-                        <Dialog open={newIssueOpen} onOpenChange={setNewIssueOpen}>
-                            <DialogTrigger asChild>
-                                <Button variant="destructive" className="gap-2">
-                                    <AlertOctagon className="w-4 h-4" /> Reportar Problema
-                                </Button>
-                            </DialogTrigger>
-                            <DialogContent>
-                                <DialogHeader>
-                                    <DialogTitle>Reportar Contratiempo</DialogTitle>
-                                    <DialogDescription>Describe el problema y la solución aplicada.</DialogDescription>
-                                </DialogHeader>
-                                <div className="grid gap-4 py-4">
-                                    <div className="grid gap-2">
-                                        <Label>Descripción del Problema</Label>
-                                        <Input value={newIssueData.description || ''} onChange={e => setNewIssueData(d => ({...d, description: e.target.value}))} placeholder="Qué sucedió..." />
+                        <div className="flex gap-2">
+                            <Button variant="ghost" size="icon" onClick={() => downloadSection(issuesTableRef, 'registro-contratiempos')}>
+                                <Download className="w-4 h-4" />
+                            </Button>
+                            <Dialog open={newIssueOpen} onOpenChange={setNewIssueOpen}>
+                                <DialogTrigger asChild>
+                                    <Button variant="destructive" className="gap-2">
+                                        <AlertOctagon className="w-4 h-4" /> Reportar Problema
+                                    </Button>
+                                </DialogTrigger>
+                                <DialogContent>
+                                    <DialogHeader>
+                                        <DialogTitle>Reportar Contratiempo</DialogTitle>
+                                        <DialogDescription>Describe el problema y la solución aplicada.</DialogDescription>
+                                    </DialogHeader>
+                                    <div className="grid gap-4 py-4">
+                                        <div className="grid gap-2">
+                                            <Label>Descripción del Problema</Label>
+                                            <Input value={newIssueData.description || ''} onChange={e => setNewIssueData(d => ({...d, description: e.target.value}))} placeholder="Qué sucedió..." />
+                                        </div>
+                                        <div className="grid gap-2">
+                                            <Label>Solución / Acción Tomada</Label>
+                                            <Input value={newIssueData.solution || ''} onChange={e => setNewIssueData(d => ({...d, solution: e.target.value}))} placeholder="Cómo se resolvió..." />
+                                        </div>
+                                        <div className="grid gap-2">
+                                            <Label>Gravedad / Impacto (%)</Label>
+                                            <Select value={newIssueData.severity?.toString()} onValueChange={(val) => setNewIssueData(d => ({...d, severity: parseInt(val) as any}))}>
+                                                <SelectTrigger>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="25">25% - Leve</SelectItem>
+                                                    <SelectItem value="50">50% - Moderado</SelectItem>
+                                                    <SelectItem value="75">75% - Grave</SelectItem>
+                                                    <SelectItem value="100">100% - Crítico</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="grid gap-2">
+                                            <Label>Categoría Relacionada (Opcional)</Label>
+                                            <Select value={newIssueData.category || ''} onValueChange={(val) => setNewIssueData(d => ({...d, category: val}))}>
+                                                <SelectTrigger>
+                                                    <SelectValue placeholder="Seleccionar categoría..." />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {currentProject?.data.map(c => (
+                                                        <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
                                     </div>
-                                    <div className="grid gap-2">
-                                        <Label>Solución / Acción Tomada</Label>
-                                        <Input value={newIssueData.solution || ''} onChange={e => setNewIssueData(d => ({...d, solution: e.target.value}))} placeholder="Cómo se resolvió..." />
-                                    </div>
-                                    <div className="grid gap-2">
-                                        <Label>Gravedad / Impacto (%)</Label>
-                                        <Select value={newIssueData.severity?.toString()} onValueChange={(val) => setNewIssueData(d => ({...d, severity: parseInt(val) as any}))}>
-                                            <SelectTrigger>
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="25">25% - Leve</SelectItem>
-                                                <SelectItem value="50">50% - Moderado</SelectItem>
-                                                <SelectItem value="75">75% - Grave</SelectItem>
-                                                <SelectItem value="100">100% - Crítico</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="grid gap-2">
-                                        <Label>Categoría Relacionada (Opcional)</Label>
-                                        <Select value={newIssueData.category || ''} onValueChange={(val) => setNewIssueData(d => ({...d, category: val}))}>
-                                            <SelectTrigger>
-                                                <SelectValue placeholder="Seleccionar categoría..." />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {currentProject?.data.map(c => (
-                                                    <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                </div>
-                                <DialogFooter>
-                                    <Button onClick={handleAddIssue} disabled={!newIssueData.description || !newIssueData.solution}>Registrar</Button>
-                                </DialogFooter>
-                            </DialogContent>
-                        </Dialog>
+                                    <DialogFooter>
+                                        <Button onClick={handleAddIssue} disabled={!newIssueData.description || !newIssueData.solution}>Registrar</Button>
+                                    </DialogFooter>
+                                </DialogContent>
+                            </Dialog>
+                        </div>
                     </CardHeader>
                     <CardContent>
                         <Table>
@@ -978,35 +1003,42 @@ export default function ConstructionControl() {
                     </CardContent>
                 </Card>
                 
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Análisis de Riesgos</CardTitle>
-                        <CardDescription>Distribución por gravedad</CardDescription>
+                <Card ref={riskChartRef}>
+                    <CardHeader className="flex flex-row items-center justify-between">
+                        <div>
+                            <CardTitle>Análisis de Riesgos</CardTitle>
+                            <CardDescription>Distribución por gravedad</CardDescription>
+                        </div>
+                        <Button variant="ghost" size="icon" onClick={() => downloadSection(riskChartRef, 'analisis-riesgos')}>
+                            <Download className="w-4 h-4" />
+                        </Button>
                     </CardHeader>
-                    <CardContent className="h-[300px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                                <Pie
-                                    data={issuesData}
-                                    cx="50%"
-                                    cy="50%"
-                                    innerRadius={60}
-                                    outerRadius={80}
-                                    paddingAngle={5}
-                                    dataKey="value"
-                                >
-                                    {issuesData.map((entry, index) => (
-                                        <Cell key={`cell-${index}`} fill={entry.fill} />
-                                    ))}
-                                </Pie>
-                                <Tooltip />
-                            </PieChart>
-                        </ResponsiveContainer>
-                        <div className="grid grid-cols-2 gap-2 mt-4">
+                    <CardContent className="h-[350px] relative flex flex-col items-center justify-center">
+                        <div className="w-full h-[220px]">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <PieChart>
+                                    <Pie
+                                        data={issuesData}
+                                        cx="50%"
+                                        cy="50%"
+                                        innerRadius={60}
+                                        outerRadius={80}
+                                        paddingAngle={5}
+                                        dataKey="value"
+                                    >
+                                        {issuesData.map((entry, index) => (
+                                            <Cell key={`cell-${index}`} fill={entry.fill} />
+                                        ))}
+                                    </Pie>
+                                    <Tooltip />
+                                </PieChart>
+                            </ResponsiveContainer>
+                        </div>
+                        <div className="absolute bottom-4 grid grid-cols-2 gap-x-6 gap-y-2 bg-muted/30 p-3 rounded-lg w-full text-xs">
                             {issuesData.map((entry, index) => (
-                                <div key={index} className="flex items-center gap-2 text-xs">
-                                    <div className="w-3 h-3 rounded-full" style={{backgroundColor: entry.fill}} />
-                                    <span>{entry.name}: {entry.value}</span>
+                                <div key={index} className="flex items-center gap-2">
+                                    <div className="w-3 h-3 rounded-full shrink-0" style={{backgroundColor: entry.fill}} />
+                                    <span className="font-medium text-muted-foreground">{entry.name}: <span className="text-foreground font-bold">{entry.value}</span></span>
                                 </div>
                             ))}
                         </div>
