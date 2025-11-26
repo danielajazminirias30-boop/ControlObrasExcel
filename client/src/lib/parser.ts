@@ -2,186 +2,130 @@ import { Activity, CategoryGroup } from "../types";
 
 export const parseActivities = (text: string): CategoryGroup[] => {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-  const categories: CategoryGroup[] = [];
-  let currentCategory: CategoryGroup | null = null;
   
-  // Helper to find if a line is a category header (e.g., "1. Obras previas...")
-  const isCategoryHeader = (line: string) => {
-    return /^\d+[.|️⃣].+/.test(line) && (line.includes("(") || line.includes("sub-actividad"));
-  };
+  // Define the 15 known categories and their start patterns
+  const categoryPatterns = [
+    { name: "1. Obras previas / Terreno", pattern: /^1\.\s*Obras/ },
+    { name: "2. Cimentaciones y zapatas", pattern: /^2️⃣\s*Cimentaciones/ },
+    { name: "3. Columnas y muros (Primer nivel)", pattern: /^3️⃣\s*Columnas/ },
+    { name: "4. Muros de bloque", pattern: /^4️⃣\s*Muros/ },
+    { name: "5. Losas y entrepisos", pattern: /^5️⃣\s*Losas/ },
+    { name: "6. Cubierta / Techo", pattern: /^6️⃣\s*Cubierta/ },
+    { name: "7. Instalaciones hidrosanitarias", pattern: /^7️⃣\s*Instalaciones/ },
+    { name: "8. Acabado de muros y cajillos", pattern: /^8️⃣\s*Acabado/ },
+    { name: "9. Paredes de tablayeso", pattern: /^9️⃣\s*Paredes/ },
+    { name: "10. Instalaciones eléctricas", pattern: /^🔟\s*Instalaciones/ },
+    { name: "11. Carpintería y marcos", pattern: /^1️⃣1️⃣\s*Carpintería/ },
+    { name: "12. Aparatos sanitarios y equipos", pattern: /^1️⃣2️⃣\s*Aparatos/ },
+    { name: "13. Obras exteriores y paisajismo", pattern: /^1️⃣3️⃣\s*Obras/ },
+    { name: "14. Construcción de cisterna", pattern: /^14️⃣\s*Construcción/ },
+    { name: "15. Limpieza final y entrega", pattern: /^1️⃣\s*5️⃣\s*Limpieza/ },
+  ];
 
-  // We'll extract items by looking for the pattern of Number -> Category Name -> Activity Name
-  // The file format is very irregular, so we'll use a state machine approach.
-  
-  let buffer: string[] = [];
-  let currentActivity: Partial<Activity> = {};
-  
-  // Regex to identify the start of a data block (the index number)
-  // It seems to be a number on its own line
-  const isIndex = (line: string) => /^\d+$/.test(line);
-  
-  // First pass: Identify explicit category headers
-  // Actually, since the file is so messy, let's try to just find the blocks.
-  
-  /*
-   Structure often looks like:
-   85: 1
-   91: Obras
-   93: previas
-   99: Limpieza
-   101: general del terreno
-   ...
-  */
+  const groups: CategoryGroup[] = categoryPatterns.map(c => ({
+    name: c.name,
+    activities: [],
+    totalProgress: 0
+  }));
 
-  let tempActivities: any[] = [];
-  let captureMode = 'idle'; // idle, index, category, activity
-  let currentBlock: { id?: number, categoryLines: string[], activityLines: string[], notesLines: string[] } = { categoryLines: [], activityLines: [], notesLines: [] };
+  let currentCategoryIndex = -1;
   
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  // Temporary storage for building an activity
+  let currentBlock: { id?: number, lines: string[] } | null = null;
+
+  const flushBlock = () => {
+    if (!currentBlock || !currentBlock.id || currentCategoryIndex === -1) return;
     
-    // Heuristic: Lines starting with "1.", "2.", "1️⃣" are usually section headers
-    if (isCategoryHeader(line)) {
-      // This helps us map the category name correctly later if needed, 
-      // but the table data itself contains category names.
-      continue;
-    }
+    // Process the block to find the activity name
+    // The block contains lines like:
+    // Category Name (spread over lines)
+    // Activity Name (spread over lines)
+    // 10% (Progress)
+    // FALSO (Status)
+    // Notes
     
-    if (isIndex(line)) {
-      // Save previous block if exists
-      if (currentBlock.id) {
-        tempActivities.push(currentBlock);
-      }
-      
-      // Start new block
-      currentBlock = {
-        id: parseInt(line),
-        categoryLines: [],
-        activityLines: [],
-        notesLines: []
-      };
-      captureMode = 'category';
-      continue;
-    }
+    // Heuristic:
+    // 1. Skip lines that match the current category name (approximately)
+    // 2. The activity name is likely the text before "10%" or "FALSO"
     
-    if (captureMode === 'category') {
-      // Heuristic: Category usually 1-3 lines, then Activity starts.
-      // How to distinguish? Activity usually starts after we see a category-like word.
-      // Let's look at the known categories: "Obras previas", "Cimentaciones", "Cisternas".
-      
-      // If line is a known keyword or we decide to switch
-      // Actually, looking at the file:
-      // 1
-      // Obras
-      // previas
-      // Limpieza
-      // general del terreno
-      // 10%
-      
-      // The "10%" or similar percentage seems to be the delimiter for the activity name end.
-      if (line.includes('%')) {
-        captureMode = 'notes'; // Skip to notes/end
+    const contentLines = currentBlock.lines;
+    const nameParts: string[] = [];
+    
+    let foundEnd = false;
+    
+    for (const line of contentLines) {
+      if (line.includes('%') || line === 'FALSO' || line === 'VERDADERO' || line.includes("00:00")) {
+        foundEnd = true;
         continue;
       }
       
-      if (line === 'FALSO' || line === 'VERDADERO') {
-         captureMode = 'notes'; 
-         continue;
-      }
-
-      // This is the tricky part: distinguishing Category from Activity.
-      // We'll assume the first 1-2 lines are category if they match known categories, rest is activity.
-      // Or we can try to collect everything and split later.
+      if (foundEnd) continue; // Ignore parsing after we hit metadata
       
-      // Let's collect into a generic buffer and assume the category is repeated.
-      // In the file: "Obras" (line 91), "previas" (line 93). "Limpieza" (line 99).
+      // Filter out category name artifacts if they appear in the activity block
+      // e.g. "Obras", "previas" might appear
+      const isCategoryArtifact = ["Obras", "previas", "Cimentaciones", "Columnas", "Muros", "Losas", "Cubierta", "Instalaciones", "Acabado", "Paredes", "Carpintería", "Aparatos", "Construcción", "Limpieza", "Cisternas"].includes(line);
       
-      // Let's use the "Category" column concept.
-      // We know the categories are: 
-      // Obras previas
-      // Cimentaciones
-      // Estructura (probably)
-      // Albañilería
-      // Instalaciones...
-      
-      // Simplified approach: 
-      // The first few words are category.
-      // Let's append to a combined string and rely on user to fix or us to clean up.
-      currentBlock.activityLines.push(line);
-    }
-  }
-  // Push last
-  if (currentBlock.id) {
-    tempActivities.push(currentBlock);
-  }
-
-  // Post-process blocks into Activities
-  const processedActivities: Activity[] = tempActivities.map(block => {
-    const fullText = block.activityLines.join(' ');
-    
-    // We need to separate Category from Activity Name.
-    // Known categories mapping based on text analysis
-    let category = "General";
-    let name = fullText;
-
-    const categories = [
-      "Obras previas",
-      "Cimentaciones",
-      "Cisternas",
-      "Limpieza final y entrega",
-      "Estructura",
-      "Albañilería",
-      "Instalaciones"
-    ];
-
-    for (const cat of categories) {
-      // normalize
-      const normText = fullText.toLowerCase();
-      const normCat = cat.toLowerCase();
-      
-      if (normText.startsWith(normCat)) {
-        category = cat;
-        name = fullText.substring(cat.length).trim();
-        // Remove leading "/" or "-" if present
-        name = name.replace(/^[\/\-]\s*/, '');
-        break;
+      if (!isCategoryArtifact && line.length > 2) { // Ignore short garbage
+         nameParts.push(line);
       }
     }
     
-    // Fallback for split words like "Obras previas" appearing as "Obras previas"
-    if (category === "General") {
-        if (fullText.startsWith("Obras previas")) { category = "Obras previas"; name = fullText.replace("Obras previas", ""); }
-        else if (fullText.startsWith("Cimentaciones")) { category = "Cimentaciones"; name = fullText.replace("Cimentaciones", ""); }
-        else if (fullText.startsWith("Cisternas")) { category = "Cisternas"; name = fullText.replace("Cisternas", ""); }
-    }
+    let activityName = nameParts.join(' ');
+    
+    // Cleanup common prefixes/suffixes
+    activityName = activityName.replace(/^y\s+/, ''); // "y nivelación" -> "nivelación"
+    activityName = activityName.replace(/^\W+/, '');
+    
+    if (!activityName) activityName = "Actividad " + currentBlock.id;
+    
+    // Capitalize
+    activityName = activityName.charAt(0).toUpperCase() + activityName.slice(1);
 
-    // Clean up name
-    name = name.trim();
-    // Remove common artifacts
-    name = name.replace(/^y\s+/, ''); // "y nivelación" -> "nivelación" if split badly
-    name = name.charAt(0).toUpperCase() + name.slice(1);
-
-    return {
-      id: block.id,
-      category,
-      name,
+    groups[currentCategoryIndex].activities.push({
+      id: currentBlock.id,
+      category: groups[currentCategoryIndex].name,
+      name: activityName,
       notes: '',
       status: 'pending',
-      progress: 0,
-      history: []
-    };
-  });
+      progress: 0
+    });
+  };
 
-  // Group by category
-  const groups: Record<string, Activity[]> = {};
-  processedActivities.forEach(act => {
-    if (!groups[act.category]) groups[act.category] = [];
-    groups[act.category].push(act);
-  });
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    
+    // Check if this line is a category header
+    const categoryMatchIndex = categoryPatterns.findIndex(p => p.pattern.test(line));
+    if (categoryMatchIndex !== -1) {
+      // Flush previous activity if exists
+      if (currentBlock) flushBlock();
+      currentBlock = null;
+      
+      currentCategoryIndex = categoryMatchIndex;
+      continue;
+    }
 
-  return Object.entries(groups).map(([name, activities]) => ({
-    name,
-    activities,
-    totalProgress: 0
-  }));
+    // Check if this is a new activity ID
+    // IDs are numbers on their own line, usually sequential
+    if (/^\d+$/.test(line)) {
+      if (currentBlock) flushBlock();
+      
+      currentBlock = {
+        id: parseInt(line),
+        lines: []
+      };
+      continue;
+    }
+
+    // Accumulate lines for current activity
+    if (currentBlock) {
+      currentBlock.lines.push(line);
+    }
+  }
+  
+  // Flush last block
+  if (currentBlock) flushBlock();
+
+  // Remove empty categories if any
+  return groups.filter(g => g.activities.length > 0 || true); // Keep all 15 even if empty for structure
 };
