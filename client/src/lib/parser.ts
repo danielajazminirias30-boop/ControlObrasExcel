@@ -63,7 +63,7 @@ export const parseActivities = (text: string): CategoryGroup[] => {
           }
       }
       
-      const specificArtifacts = ["Obras", "previas", "Cimentaciones", "Columnas", "Muros", "Losas", "Cubierta", "Instalaciones", "Acabado", "Paredes", "Carpintería", "Aparatos", "Construcción", "Limpieza", "Cisternas", "sub-actividades", "sub-actividad"];
+      const specificArtifacts = ["Obras", "previas", "Cimentaciones", "Columnas", "Muros", "Losas", "Cubierta", "Instalaciones", "Acabado", "Paredes", "Carpintería", "Aparatos", "Construcción", "Limpieza", "Cisternas", "sub-actividades", "sub-actividad", "De muros y cajillos"];
       if (specificArtifacts.includes(line)) isArtifact = true;
 
       if (!isArtifact && line.length > 1) { 
