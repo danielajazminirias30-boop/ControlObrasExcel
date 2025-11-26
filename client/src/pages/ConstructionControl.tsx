@@ -125,7 +125,37 @@ export default function ConstructionControl() {
       
       if (savedProjects) {
         try {
-          const parsed = JSON.parse(savedProjects);
+          let parsed = JSON.parse(savedProjects);
+          
+          // Migrate/fix activity names for category #8 (Acabado de muros y cajillos)
+          const customNames: Record<number, string> = {
+            63: 'Pulido de paredes',
+            64: 'Curado de pulidos',
+            65: 'Cubrimiento de cajillos con tablayeso',
+            66: 'Colocación de estructura de tablayeso y canaleta galvanizada',
+            67: 'Enmasillado de juntas y superficies',
+            68: 'Pulido y lijado final',
+            69: 'Pintura'
+          };
+          
+          parsed = parsed.map((proj: Project) => ({
+            ...proj,
+            data: proj.data.map((cat: CategoryGroup) => {
+              if (cat.name.includes('Acabado de muros y cajillos')) {
+                return {
+                  ...cat,
+                  activities: cat.activities.map((act: Activity) => {
+                    if (customNames[act.id]) {
+                      return { ...act, name: customNames[act.id] };
+                    }
+                    return act;
+                  })
+                };
+              }
+              return cat;
+            })
+          }));
+          
           if (parsed.length > 0) {
             setProjects(parsed);
             setCurrentProjectId(parsed[0].id);
