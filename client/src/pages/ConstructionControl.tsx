@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   CheckCircle2, 
   Clock, 
@@ -13,7 +13,11 @@ import {
   Plus,
   Minus,
   Trash2,
-  MoreHorizontal
+  MoreHorizontal,
+  Download,
+  FolderPlus,
+  FolderOpen,
+  AlertOctagon
 } from 'lucide-react';
 import { 
   Card, 
@@ -74,44 +78,130 @@ import {
   CartesianGrid, 
   Tooltip, 
   ResponsiveContainer, 
-  Cell 
+  Cell,
+  PieChart,
+  Pie
 } from 'recharts';
 import { parseActivities } from '@/lib/parser';
-import { Activity, CategoryGroup } from '@/types';
-import { format, startOfWeek, endOfWeek, isWithinInterval } from 'date-fns';
+import { Activity, CategoryGroup, Project, Issue } from '@/types';
+import { format, startOfWeek, endOfWeek, isWithinInterval, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
+import * as htmlToImage from 'html-to-image';
+
+const DEFAULT_PROJECT_ID = 'default-001';
 
 export default function ConstructionControl() {
-  const [categories, setCategories] = useState<CategoryGroup[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
   
+  // New Project State
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newProjectData, setNewProjectData] = useState({ name: '', code: '' });
+
   // New Activity State
   const [newActivityOpen, setNewActivityOpen] = useState(false);
   const [newActivityData, setNewActivityData] = useState({ category: '', name: '' });
 
+  // Issue Tracker State
+  const [newIssueOpen, setNewIssueOpen] = useState(false);
+  const [newIssueData, setNewIssueData] = useState<Partial<Issue>>({ severity: 50 });
+  
+  const weeklySummaryRef = useRef<HTMLDivElement>(null);
+
+  const currentProject = useMemo(() => 
+    projects.find(p => p.id === currentProjectId), 
+  [projects, currentProjectId]);
+
   useEffect(() => {
-    const fetchData = async () => {
+    const initData = async () => {
+      // Try load from localStorage first
+      const savedProjects = localStorage.getItem('construction-projects');
+      
+      if (savedProjects) {
+        try {
+          const parsed = JSON.parse(savedProjects);
+          if (parsed.length > 0) {
+            setProjects(parsed);
+            setCurrentProjectId(parsed[0].id);
+            setLoading(false);
+            // Restore expanded state
+             const initialExpanded: Record<string, boolean> = {};
+             parsed[0].data.forEach((c: CategoryGroup) => initialExpanded[c.name] = true);
+             setExpandedCategories(initialExpanded);
+            return;
+          }
+        } catch (e) {
+          console.error("Error parsing saved projects", e);
+        }
+      }
+
+      // If no saved data, load default
       try {
         const response = await fetch('/data.txt');
         const text = await response.text();
         const parsedData = parseActivities(text);
-        setCategories(parsedData);
         
-        // Expand all by default
+        const defaultProject: Project = {
+          id: DEFAULT_PROJECT_ID,
+          name: 'Proyecto Demo',
+          code: 'DEMO-01',
+          createdAt: new Date().toISOString(),
+          data: parsedData,
+          issues: []
+        };
+
+        setProjects([defaultProject]);
+        setCurrentProjectId(DEFAULT_PROJECT_ID);
+        
         const initialExpanded: Record<string, boolean> = {};
         parsedData.forEach(c => initialExpanded[c.name] = true);
         setExpandedCategories(initialExpanded);
       } catch (error) {
-        console.error("Failed to load data", error);
+        console.error("Failed to load initial data", error);
       } finally {
         setLoading(false);
       }
     };
-    fetchData();
+    initData();
   }, []);
+
+  // Persist changes
+  useEffect(() => {
+    if (projects.length > 0) {
+      localStorage.setItem('construction-projects', JSON.stringify(projects));
+    }
+  }, [projects]);
+
+  const createProject = async () => {
+    if (!newProjectData.name || !newProjectData.code) return;
+
+    // Load fresh template data
+    try {
+      const response = await fetch('/data.txt');
+      const text = await response.text();
+      const parsedData = parseActivities(text);
+
+      const newProject: Project = {
+        id: crypto.randomUUID(),
+        name: newProjectData.name,
+        code: newProjectData.code,
+        createdAt: new Date().toISOString(),
+        data: parsedData,
+        issues: []
+      };
+
+      setProjects(prev => [...prev, newProject]);
+      setCurrentProjectId(newProject.id);
+      setNewProjectOpen(false);
+      setNewProjectData({ name: '', code: '' });
+    } catch (e) {
+      console.error("Error creating project template", e);
+    }
+  };
 
   const toggleCategory = (categoryName: string) => {
     setExpandedCategories(prev => ({
@@ -121,77 +211,93 @@ export default function ConstructionControl() {
   };
 
   const updateActivity = (categoryId: string, activityId: number, updates: Partial<Activity>) => {
-    setCategories(prev => prev.map(cat => {
-      if (cat.name !== categoryId) return cat;
+    if (!currentProjectId) return;
 
-      const updatedActivities = cat.activities.map(act => {
-        if (act.id !== activityId) return act;
-        
-        const newActivity = { ...act, ...updates, lastUpdated: new Date().toISOString() };
-        
-        // Logic: If status is completed, set progress to 100
-        if (updates.status === 'completed' && act.status !== 'completed') {
-          newActivity.progress = 100;
-          newActivity.completedAt = new Date().toISOString();
-        }
-        
-        // Logic: If progress is 100, set status to completed
-        if (updates.progress === 100 && act.progress !== 100) {
-          newActivity.status = 'completed';
-          newActivity.completedAt = new Date().toISOString();
-        }
+    setProjects(prev => prev.map(proj => {
+      if (proj.id !== currentProjectId) return proj;
 
-        // Logic: If progress < 100 and status was completed, change to in-progress (pending)
-        if (updates.progress !== undefined && updates.progress < 100 && act.status === 'completed') {
-          newActivity.status = 'pending';
-          newActivity.completedAt = undefined;
-        }
+      const updatedCategories = proj.data.map(cat => {
+        if (cat.name !== categoryId) return cat;
 
-        return newActivity;
+        const updatedActivities = cat.activities.map(act => {
+          if (act.id !== activityId) return act;
+          
+          const newActivity = { ...act, ...updates, lastUpdated: new Date().toISOString() };
+          
+          // Logic: If status is completed, set progress to 100
+          if (updates.status === 'completed' && act.status !== 'completed') {
+            newActivity.progress = 100;
+            newActivity.completedAt = new Date().toISOString();
+          }
+          
+          // Logic: If progress is 100, set status to completed
+          if (updates.progress === 100 && act.progress !== 100) {
+            newActivity.status = 'completed';
+            newActivity.completedAt = new Date().toISOString();
+          }
+
+          // Logic: If progress < 100 and status was completed, revert
+          if (updates.progress !== undefined && updates.progress < 100 && act.status === 'completed') {
+            newActivity.status = 'pending';
+            newActivity.completedAt = undefined; // Clear date
+          }
+
+          // Logic: If status changed FROM completed TO pending/stopped, clear date
+          if (updates.status && updates.status !== 'completed' && act.status === 'completed') {
+             newActivity.completedAt = undefined;
+          }
+
+          return newActivity;
+        });
+
+        const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
+        const avgProgress = updatedActivities.length > 0 ? Math.round(totalProgress / updatedActivities.length) : 0;
+
+        return {
+          ...cat,
+          activities: updatedActivities,
+          totalProgress: avgProgress
+        };
       });
 
-      // Recalculate category progress
-      const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
-      const avgProgress = updatedActivities.length > 0 ? Math.round(totalProgress / updatedActivities.length) : 0;
-
-      return {
-        ...cat,
-        activities: updatedActivities,
-        totalProgress: avgProgress
-      };
+      return { ...proj, data: updatedCategories };
     }));
   };
 
   const handleAddActivity = () => {
-    if (!newActivityData.category || !newActivityData.name) return;
+    if (!newActivityData.category || !newActivityData.name || !currentProjectId) return;
 
-    setCategories(prev => prev.map(cat => {
-      if (cat.name !== newActivityData.category) return cat;
+    setProjects(prev => prev.map(proj => {
+      if (proj.id !== currentProjectId) return proj;
 
-      // Find max ID across all categories to be safe, or just append to this one?
-      // Let's find max ID globally
-      let maxId = 0;
-      prev.forEach(c => c.activities.forEach(a => { if (a.id > maxId) maxId = a.id; }));
-      
-      const newActivity: Activity = {
-        id: maxId + 1,
-        category: cat.name,
-        name: newActivityData.name,
-        notes: '',
-        status: 'pending',
-        progress: 0
-      };
+      const updatedCategories = proj.data.map(cat => {
+        if (cat.name !== newActivityData.category) return cat;
 
-      const updatedActivities = [...cat.activities, newActivity];
-      // Recalculate progress (new activity starts at 0, so total progress might drop slightly)
-      const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
-      const avgProgress = Math.round(totalProgress / updatedActivities.length);
+        // Find max ID across the project
+        let maxId = 0;
+        proj.data.forEach(c => c.activities.forEach(a => { if (a.id > maxId) maxId = a.id; }));
+        
+        const newActivity: Activity = {
+          id: maxId + 1,
+          category: cat.name,
+          name: newActivityData.name,
+          notes: '',
+          status: 'pending',
+          progress: 0
+        };
 
-      return {
-        ...cat,
-        activities: updatedActivities,
-        totalProgress: avgProgress
-      };
+        const updatedActivities = [...cat.activities, newActivity];
+        const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
+        const avgProgress = Math.round(totalProgress / updatedActivities.length);
+
+        return {
+          ...cat,
+          activities: updatedActivities,
+          totalProgress: avgProgress
+        };
+      });
+
+      return { ...proj, data: updatedCategories };
     }));
 
     setNewActivityOpen(false);
@@ -199,26 +305,68 @@ export default function ConstructionControl() {
   };
 
   const handleDeleteActivity = (categoryName: string, activityId: number) => {
-    if (!confirm("¿Estás seguro de eliminar esta actividad?")) return;
+    if (!confirm("¿Estás seguro de eliminar esta actividad?") || !currentProjectId) return;
 
-    setCategories(prev => prev.map(cat => {
-      if (cat.name !== categoryName) return cat;
+    setProjects(prev => prev.map(proj => {
+      if (proj.id !== currentProjectId) return proj;
 
-      const updatedActivities = cat.activities.filter(a => a.id !== activityId);
-      
-      const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
-      const avgProgress = updatedActivities.length > 0 ? Math.round(totalProgress / updatedActivities.length) : 0;
+      const updatedCategories = proj.data.map(cat => {
+        if (cat.name !== categoryName) return cat;
 
-      return {
-        ...cat,
-        activities: updatedActivities,
-        totalProgress: avgProgress
-      };
+        const updatedActivities = cat.activities.filter(a => a.id !== activityId);
+        const totalProgress = updatedActivities.reduce((sum, a) => sum + a.progress, 0);
+        const avgProgress = updatedActivities.length > 0 ? Math.round(totalProgress / updatedActivities.length) : 0;
+
+        return {
+          ...cat,
+          activities: updatedActivities,
+          totalProgress: avgProgress
+        };
+      });
+
+      return { ...proj, data: updatedCategories };
     }));
   };
 
+  const handleAddIssue = () => {
+    if (!newIssueData.description || !newIssueData.solution || !currentProjectId) return;
+    
+    setProjects(prev => prev.map(proj => {
+      if (proj.id !== currentProjectId) return proj;
+      
+      const newIssue: Issue = {
+        id: crypto.randomUUID(),
+        description: newIssueData.description || '',
+        solution: newIssueData.solution || '',
+        severity: (newIssueData.severity || 50) as any,
+        date: new Date().toISOString(),
+        category: newIssueData.category
+      };
+      
+      return { ...proj, issues: [...proj.issues, newIssue] };
+    }));
+    
+    setNewIssueOpen(false);
+    setNewIssueData({ severity: 50 });
+  };
+
+  const downloadSummary = async () => {
+    if (weeklySummaryRef.current) {
+      try {
+        const dataUrl = await htmlToImage.toPng(weeklySummaryRef.current, { backgroundColor: '#ffffff' });
+        const link = document.createElement('a');
+        link.download = `resumen-semanal-${format(new Date(), 'yyyy-MM-dd')}.png`;
+        link.href = dataUrl;
+        link.click();
+      } catch (error) {
+        console.error('Error downloading summary', error);
+      }
+    }
+  };
+
   const filteredCategories = useMemo(() => {
-    return categories.map(cat => {
+    if (!currentProject) return [];
+    return currentProject.data.map(cat => {
       const filteredActivities = cat.activities.filter(act => {
         const matchesSearch = act.name.toLowerCase().includes(searchQuery.toLowerCase());
         const matchesFilter = statusFilter === 'all' || act.status === statusFilter;
@@ -230,13 +378,13 @@ export default function ConstructionControl() {
         activities: filteredActivities
       };
     }).filter(cat => cat.activities.length > 0);
-  }, [categories, searchQuery, statusFilter]);
+  }, [currentProject, searchQuery, statusFilter]);
 
   const overallProgress = useMemo(() => {
-    if (categories.length === 0) return 0;
-    const total = categories.reduce((sum, cat) => sum + cat.totalProgress, 0);
-    return Math.round(total / categories.length);
-  }, [categories]);
+    if (!currentProject || currentProject.data.length === 0) return 0;
+    const total = currentProject.data.reduce((sum, cat) => sum + cat.totalProgress, 0);
+    return Math.round(total / currentProject.data.length);
+  }, [currentProject]);
 
   const weeklySummary = useMemo(() => {
     const now = new Date();
@@ -246,31 +394,49 @@ export default function ConstructionControl() {
     const completedThisWeek: Activity[] = [];
     const inProgress: Activity[] = [];
 
-    categories.forEach(cat => {
-      cat.activities.forEach(act => {
-        if (act.status === 'completed' && act.completedAt) {
-          const completedDate = new Date(act.completedAt);
-          if (isWithinInterval(completedDate, { start, end })) {
-            completedThisWeek.push(act);
+    if (currentProject) {
+      currentProject.data.forEach(cat => {
+        cat.activities.forEach(act => {
+          if (act.status === 'completed' && act.completedAt) {
+            const completedDate = new Date(act.completedAt);
+            if (isWithinInterval(completedDate, { start, end })) {
+              completedThisWeek.push(act);
+            }
+          } else if (act.progress > 0 && act.progress < 100) {
+            inProgress.push(act);
           }
-        } else if (act.progress > 0 && act.progress < 100) {
-          inProgress.push(act);
-        }
+        });
       });
-    });
+    }
 
-    return { completedThisWeek, inProgress };
-  }, [categories]);
+    return { completedThisWeek, inProgress, start, end };
+  }, [currentProject]);
 
   const chartData = useMemo(() => {
-    return categories.map(cat => ({
-      name: cat.name.length > 15 ? cat.name.substring(0, 15) + '...' : cat.name,
-      fullname: cat.name,
+    if (!currentProject) return [];
+    return currentProject.data.map(cat => ({
+      name: cat.name, // Full name requested
       progress: cat.totalProgress,
       completed: cat.activities.filter(a => a.status === 'completed').length,
       total: cat.activities.length
     }));
-  }, [categories]);
+  }, [currentProject]);
+
+  const issuesData = useMemo(() => {
+      if (!currentProject) return [];
+      const severityCounts = {
+          25: 0, 50: 0, 75: 0, 100: 0
+      };
+      currentProject.issues.forEach(i => {
+          if (severityCounts[i.severity] !== undefined) severityCounts[i.severity]++;
+      });
+      return [
+          { name: 'Leve (25)', value: severityCounts[25], fill: '#4ade80' },
+          { name: 'Moderado (50)', value: severityCounts[50], fill: '#facc15' },
+          { name: 'Grave (75)', value: severityCounts[75], fill: '#f97316' },
+          { name: 'Crítico (100)', value: severityCounts[100], fill: '#ef4444' },
+      ];
+  }, [currentProject]);
 
   if (loading) {
     return (
@@ -285,14 +451,54 @@ export default function ConstructionControl() {
 
   return (
     <div className="min-h-screen bg-background text-foreground font-sans p-4 md:p-8 max-w-[1600px] mx-auto space-y-8">
+      {/* Header */}
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-border pb-6">
-        <div>
+        <div className="flex flex-col gap-2">
           <h1 className="text-3xl font-bold tracking-tight text-primary">Control de Obras</h1>
-          <p className="text-muted-foreground mt-1">Gestión y seguimiento de actividades de construcción</p>
+          <div className="flex items-center gap-2">
+             <Select value={currentProjectId || ''} onValueChange={setCurrentProjectId}>
+                <SelectTrigger className="w-[250px] h-9 border-primary/20 bg-primary/5">
+                    <FolderOpen className="w-4 h-4 mr-2 text-primary" />
+                    <SelectValue placeholder="Seleccionar Proyecto" />
+                </SelectTrigger>
+                <SelectContent>
+                    {projects.map(p => (
+                        <SelectItem key={p.id} value={p.id}>{p.name} ({p.code})</SelectItem>
+                    ))}
+                </SelectContent>
+             </Select>
+             
+             <Dialog open={newProjectOpen} onOpenChange={setNewProjectOpen}>
+                <DialogTrigger asChild>
+                    <Button variant="outline" size="icon" className="h-9 w-9">
+                        <FolderPlus className="w-4 h-4" />
+                    </Button>
+                </DialogTrigger>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Nuevo Proyecto</DialogTitle>
+                        <DialogDescription>Crear un nuevo espacio de trabajo para otra obra.</DialogDescription>
+                    </DialogHeader>
+                    <div className="grid gap-4 py-4">
+                        <div className="grid gap-2">
+                            <Label>Nombre del Proyecto</Label>
+                            <Input value={newProjectData.name} onChange={e => setNewProjectData(p => ({...p, name: e.target.value}))} placeholder="Ej: Torre Central" />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label>Código</Label>
+                            <Input value={newProjectData.code} onChange={e => setNewProjectData(p => ({...p, code: e.target.value}))} placeholder="Ej: TOR-001" />
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button onClick={createProject} disabled={!newProjectData.name || !newProjectData.code}>Crear Proyecto</Button>
+                    </DialogFooter>
+                </DialogContent>
+             </Dialog>
+          </div>
         </div>
         
-        <div className="flex items-center gap-4">
-            <Dialog open={newActivityOpen} onOpenChange={setNewActivityOpen}>
+        <div className="flex flex-col md:flex-row items-end md:items-center gap-4">
+             <Dialog open={newActivityOpen} onOpenChange={setNewActivityOpen}>
                 <DialogTrigger asChild>
                     <Button className="gap-2">
                         <Plus className="w-4 h-4" /> Nueva Actividad
@@ -318,7 +524,7 @@ export default function ConstructionControl() {
                                     <SelectValue placeholder="Seleccionar categoría" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {categories.map(c => (
+                                    {currentProject?.data.map(c => (
                                         <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>
                                     ))}
                                 </SelectContent>
@@ -344,16 +550,13 @@ export default function ConstructionControl() {
                 </DialogContent>
             </Dialog>
 
-            <Card className="w-full md:w-auto min-w-[300px]">
-            <CardHeader className="pb-2 pt-4 px-4">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Progreso General</CardTitle>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-                <div className="flex items-end justify-between mb-2">
-                <span className="text-3xl font-bold">{overallProgress}%</span>
-                <span className="text-sm text-muted-foreground mb-1">Total del proyecto</span>
+            <Card className="w-full md:w-auto min-w-[250px]">
+            <CardContent className="p-4 flex items-center justify-between gap-4">
+                <div>
+                    <p className="text-sm font-medium text-muted-foreground">Progreso General</p>
+                    <p className="text-2xl font-bold">{overallProgress}%</p>
                 </div>
-                <Progress value={overallProgress} className="h-2" />
+                <Progress value={overallProgress} className="h-2 w-20" />
             </CardContent>
             </Card>
         </div>
@@ -371,9 +574,13 @@ export default function ConstructionControl() {
             <TabsTrigger value="pending" className="gap-2">
               <Clock className="w-4 h-4" /> Pendientes
             </TabsTrigger>
+            <TabsTrigger value="issues" className="gap-2">
+              <AlertTriangle className="w-4 h-4" /> Contratiempos
+            </TabsTrigger>
           </TabsList>
         </div>
 
+        {/* Activities Tab */}
         <TabsContent value="activities" className="space-y-6 animate-in fade-in-50 duration-500">
           <div className="flex flex-col md:flex-row gap-4 items-center justify-between bg-card p-4 rounded-lg border border-border shadow-sm">
             <div className="relative w-full md:w-96">
@@ -485,10 +692,7 @@ export default function ConstructionControl() {
                             </TableCell>
                             <TableCell className="text-muted-foreground text-sm">
                               {activity.completedAt ? (
-                                <div className="flex flex-col">
-                                  <span>{format(new Date(activity.completedAt), 'dd/MM/yyyy')}</span>
-                                  <span className="text-xs opacity-70">{format(new Date(activity.completedAt), 'HH:mm')}</span>
-                                </div>
+                                <span>{format(new Date(activity.completedAt), 'dd/MM/yyyy')}</span>
                               ) : '-'}
                             </TableCell>
                             <TableCell>
@@ -529,6 +733,7 @@ export default function ConstructionControl() {
           </div>
         </TabsContent>
 
+        {/* Dashboard Tab */}
         <TabsContent value="dashboard" className="space-y-6 animate-in fade-in-50 duration-500">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <Card className="col-span-1 md:col-span-2 lg:col-span-2">
@@ -536,13 +741,14 @@ export default function ConstructionControl() {
                 <CardTitle>Progreso por Categoría</CardTitle>
                 <CardDescription>Avance porcentual de cada fase de la obra</CardDescription>
               </CardHeader>
-              <CardContent className="h-[400px]">
+              <CardContent className="h-[500px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} layout="vertical" margin={{ left: 40, right: 40 }}>
+                  <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 40 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" domain={[0, 100]} unit="%" />
-                    <YAxis type="category" dataKey="name" width={150} tick={{fontSize: 12}} />
+                    <YAxis type="category" dataKey="name" width={220} tick={{fontSize: 11}} interval={0} />
                     <Tooltip 
+                      formatter={(value) => [`${value}%`, 'Progreso']}
                       contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
                       cursor={{fill: 'transparent'}}
                     />
@@ -556,13 +762,20 @@ export default function ConstructionControl() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Resumen Semanal</CardTitle>
-                <CardDescription>{format(new Date(), "'Semana del' d 'de' MMMM", { locale: es })}</CardDescription>
+            <Card ref={weeklySummaryRef} className="bg-white">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                    <CardTitle>Resumen Semanal</CardTitle>
+                    <CardDescription>
+                        Semana del {format(weeklySummary.start, 'dd/MM')} al {format(weeklySummary.end, 'dd/MM')}
+                    </CardDescription>
+                </div>
+                <Button variant="ghost" size="icon" onClick={downloadSummary}>
+                    <Download className="w-4 h-4" />
+                </Button>
               </CardHeader>
               <CardContent>
-                <ScrollArea className="h-[350px] pr-4">
+                <ScrollArea className="h-[450px] pr-4">
                   <div className="space-y-6">
                     <div>
                       <h4 className="text-sm font-semibold text-green-600 mb-3 flex items-center gap-2">
@@ -606,6 +819,7 @@ export default function ConstructionControl() {
           </div>
         </TabsContent>
 
+        {/* Pending Tab */}
         <TabsContent value="pending" className="space-y-6 animate-in fade-in-50 duration-500">
           <Card>
             <CardHeader>
@@ -614,7 +828,7 @@ export default function ConstructionControl() {
             </CardHeader>
             <CardContent>
               <div className="space-y-8">
-                {categories.map(cat => {
+                {filteredCategories.map(cat => {
                   const pendingActs = cat.activities.filter(a => a.status !== 'completed');
                   if (pendingActs.length === 0) return null;
                   
@@ -661,6 +875,144 @@ export default function ConstructionControl() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* Issues Tab */}
+        <TabsContent value="issues" className="space-y-6 animate-in fade-in-50 duration-500">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <Card className="md:col-span-2">
+                    <CardHeader className="flex flex-row items-center justify-between">
+                        <div>
+                            <CardTitle>Registro de Contratiempos</CardTitle>
+                            <CardDescription>Historial de problemas y soluciones</CardDescription>
+                        </div>
+                        <Dialog open={newIssueOpen} onOpenChange={setNewIssueOpen}>
+                            <DialogTrigger asChild>
+                                <Button variant="destructive" className="gap-2">
+                                    <AlertOctagon className="w-4 h-4" /> Reportar Problema
+                                </Button>
+                            </DialogTrigger>
+                            <DialogContent>
+                                <DialogHeader>
+                                    <DialogTitle>Reportar Contratiempo</DialogTitle>
+                                    <DialogDescription>Describe el problema y la solución aplicada.</DialogDescription>
+                                </DialogHeader>
+                                <div className="grid gap-4 py-4">
+                                    <div className="grid gap-2">
+                                        <Label>Descripción del Problema</Label>
+                                        <Input value={newIssueData.description || ''} onChange={e => setNewIssueData(d => ({...d, description: e.target.value}))} placeholder="Qué sucedió..." />
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label>Solución / Acción Tomada</Label>
+                                        <Input value={newIssueData.solution || ''} onChange={e => setNewIssueData(d => ({...d, solution: e.target.value}))} placeholder="Cómo se resolvió..." />
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label>Gravedad / Impacto (%)</Label>
+                                        <Select value={newIssueData.severity?.toString()} onValueChange={(val) => setNewIssueData(d => ({...d, severity: parseInt(val) as any}))}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="25">25% - Leve</SelectItem>
+                                                <SelectItem value="50">50% - Moderado</SelectItem>
+                                                <SelectItem value="75">75% - Grave</SelectItem>
+                                                <SelectItem value="100">100% - Crítico</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label>Categoría Relacionada (Opcional)</Label>
+                                        <Select value={newIssueData.category || ''} onValueChange={(val) => setNewIssueData(d => ({...d, category: val}))}>
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="Seleccionar categoría..." />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {currentProject?.data.map(c => (
+                                                    <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+                                <DialogFooter>
+                                    <Button onClick={handleAddIssue} disabled={!newIssueData.description || !newIssueData.solution}>Registrar</Button>
+                                </DialogFooter>
+                            </DialogContent>
+                        </Dialog>
+                    </CardHeader>
+                    <CardContent>
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Fecha</TableHead>
+                                    <TableHead>Problema</TableHead>
+                                    <TableHead>Solución</TableHead>
+                                    <TableHead>Impacto</TableHead>
+                                    <TableHead>Categoría</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {currentProject?.issues.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                                            No hay contratiempos registrados.
+                                        </TableCell>
+                                    </TableRow>
+                                ) : (
+                                    currentProject?.issues.map(issue => (
+                                        <TableRow key={issue.id}>
+                                            <TableCell className="whitespace-nowrap">{format(new Date(issue.date), 'dd/MM/yyyy')}</TableCell>
+                                            <TableCell className="font-medium">{issue.description}</TableCell>
+                                            <TableCell>{issue.solution}</TableCell>
+                                            <TableCell>
+                                                <Badge variant={issue.severity >= 75 ? "destructive" : "secondary"}>
+                                                    {issue.severity}%
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell className="text-sm text-muted-foreground">{issue.category || '-'}</TableCell>
+                                        </TableRow>
+                                    ))
+                                )}
+                            </TableBody>
+                        </Table>
+                    </CardContent>
+                </Card>
+                
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Análisis de Riesgos</CardTitle>
+                        <CardDescription>Distribución por gravedad</CardDescription>
+                    </CardHeader>
+                    <CardContent className="h-[300px]">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                                <Pie
+                                    data={issuesData}
+                                    cx="50%"
+                                    cy="50%"
+                                    innerRadius={60}
+                                    outerRadius={80}
+                                    paddingAngle={5}
+                                    dataKey="value"
+                                >
+                                    {issuesData.map((entry, index) => (
+                                        <Cell key={`cell-${index}`} fill={entry.fill} />
+                                    ))}
+                                </Pie>
+                                <Tooltip />
+                            </PieChart>
+                        </ResponsiveContainer>
+                        <div className="grid grid-cols-2 gap-2 mt-4">
+                            {issuesData.map((entry, index) => (
+                                <div key={index} className="flex items-center gap-2 text-xs">
+                                    <div className="w-3 h-3 rounded-full" style={{backgroundColor: entry.fill}} />
+                                    <span>{entry.name}: {entry.value}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </CardContent>
+                </Card>
+            </div>
         </TabsContent>
       </Tabs>
     </div>

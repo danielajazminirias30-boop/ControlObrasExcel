@@ -3,7 +3,6 @@ import { Activity, CategoryGroup } from "../types";
 export const parseActivities = (text: string): CategoryGroup[] => {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
   
-  // Define the 15 known categories and their start patterns
   const categoryPatterns = [
     { name: "1. Obras previas / Terreno", pattern: /^1\.\s*Obras/ },
     { name: "2. Cimentaciones y zapatas", pattern: /^2️⃣\s*Cimentaciones/ },
@@ -29,28 +28,13 @@ export const parseActivities = (text: string): CategoryGroup[] => {
   }));
 
   let currentCategoryIndex = -1;
-  
-  // Temporary storage for building an activity
   let currentBlock: { id?: number, lines: string[] } | null = null;
 
   const flushBlock = () => {
     if (!currentBlock || !currentBlock.id || currentCategoryIndex === -1) return;
     
-    // Process the block to find the activity name
-    // The block contains lines like:
-    // Category Name (spread over lines)
-    // Activity Name (spread over lines)
-    // 10% (Progress)
-    // FALSO (Status)
-    // Notes
-    
-    // Heuristic:
-    // 1. Skip lines that match the current category name (approximately)
-    // 2. The activity name is likely the text before "10%" or "FALSO"
-    
     const contentLines = currentBlock.lines;
     const nameParts: string[] = [];
-    
     let foundEnd = false;
     
     for (const line of contentLines) {
@@ -58,27 +42,48 @@ export const parseActivities = (text: string): CategoryGroup[] => {
         foundEnd = true;
         continue;
       }
+      if (foundEnd) continue;
       
-      if (foundEnd) continue; // Ignore parsing after we hit metadata
+      // More aggressive filtering of category names
+      // We'll remove any words that appear in the current category title to avoid "Losas y entrepisos Colado..."
+      const currentCatName = groups[currentCategoryIndex].name;
+      // Create a regex from the category name words (excluding numbers/bullets)
+      const catWords = currentCatName.replace(/^\d+[.|️⃣]*\s*/, '').split(/[\s/]+/);
       
-      // Filter out category name artifacts if they appear in the activity block
-      // e.g. "Obras", "previas" might appear
-      const isCategoryArtifact = ["Obras", "previas", "Cimentaciones", "Columnas", "Muros", "Losas", "Cubierta", "Instalaciones", "Acabado", "Paredes", "Carpintería", "Aparatos", "Construcción", "Limpieza", "Cisternas"].includes(line);
+      let isArtifact = false;
+      for (const word of catWords) {
+          if (word.length > 3 && line.includes(word)) {
+              // Check if the line is JUST the category name (or very close)
+              // If line is "Losas y entrepisos", skip it.
+              // If line is "Colado de losas", keep it.
+              if (line.length <= word.length + 5 || line === currentCatName) {
+                  isArtifact = true; 
+                  break;
+              }
+          }
+      }
       
-      if (!isCategoryArtifact && line.length > 2) { // Ignore short garbage
+      const specificArtifacts = ["Obras", "previas", "Cimentaciones", "Columnas", "Muros", "Losas", "Cubierta", "Instalaciones", "Acabado", "Paredes", "Carpintería", "Aparatos", "Construcción", "Limpieza", "Cisternas", "sub-actividades", "sub-actividad"];
+      if (specificArtifacts.includes(line)) isArtifact = true;
+
+      if (!isArtifact && line.length > 1) { 
          nameParts.push(line);
       }
     }
     
     let activityName = nameParts.join(' ');
     
-    // Cleanup common prefixes/suffixes
-    activityName = activityName.replace(/^y\s+/, ''); // "y nivelación" -> "nivelación"
+    // Explicit cleanup of known repetitions based on the provided text structure
+    const currentCatClean = groups[currentCategoryIndex].name.replace(/^\d+[.|️⃣]*\s*/, '');
+    if (activityName.startsWith(currentCatClean)) {
+        activityName = activityName.substring(currentCatClean.length).trim();
+    }
+    
+    activityName = activityName.replace(/^y\s+/, '');
     activityName = activityName.replace(/^\W+/, '');
     
     if (!activityName) activityName = "Actividad " + currentBlock.id;
     
-    // Capitalize
     activityName = activityName.charAt(0).toUpperCase() + activityName.slice(1);
 
     groups[currentCategoryIndex].activities.push({
@@ -94,38 +99,26 @@ export const parseActivities = (text: string): CategoryGroup[] => {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     
-    // Check if this line is a category header
     const categoryMatchIndex = categoryPatterns.findIndex(p => p.pattern.test(line));
     if (categoryMatchIndex !== -1) {
-      // Flush previous activity if exists
       if (currentBlock) flushBlock();
       currentBlock = null;
-      
       currentCategoryIndex = categoryMatchIndex;
       continue;
     }
 
-    // Check if this is a new activity ID
-    // IDs are numbers on their own line, usually sequential
     if (/^\d+$/.test(line)) {
       if (currentBlock) flushBlock();
-      
-      currentBlock = {
-        id: parseInt(line),
-        lines: []
-      };
+      currentBlock = { id: parseInt(line), lines: [] };
       continue;
     }
 
-    // Accumulate lines for current activity
     if (currentBlock) {
       currentBlock.lines.push(line);
     }
   }
   
-  // Flush last block
   if (currentBlock) flushBlock();
 
-  // Remove empty categories if any
-  return groups.filter(g => g.activities.length > 0 || true); // Keep all 15 even if empty for structure
+  return groups.filter(g => g.activities.length > 0 || true);
 };
