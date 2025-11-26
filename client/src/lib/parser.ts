@@ -135,5 +135,26 @@ export const parseActivities = (text: string): CategoryGroup[] => {
   
   if (currentBlock) flushBlock();
 
+  // Apply custom names for category #8 (Acabado de muros y cajillos)
+  const acabadoCategory = groups.find(g => g.name.includes('Acabado de muros y cajillos'));
+  if (acabadoCategory) {
+    const customNames: Record<number, string> = {
+      63: 'Pulido de paredes',
+      64: 'Curado de pulidos',
+      65: 'Cubrimiento de cajillos con tablayeso',
+      66: 'Colocación de estructura de tablayeso y canaleta galvanizada',
+      67: 'Enmasillado de juntas y superficies',
+      68: 'Pulido y lijado final',
+      69: 'Pintura'
+    };
+    
+    acabadoCategory.activities = acabadoCategory.activities.map(act => {
+      if (customNames[act.id]) {
+        return { ...act, name: customNames[act.id] };
+      }
+      return act;
+    });
+  }
+
   return groups.filter(g => g.activities.length > 0 || true);
 };
