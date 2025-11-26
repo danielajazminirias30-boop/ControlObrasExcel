@@ -350,6 +350,20 @@ export default function ConstructionControl() {
     setNewIssueData({ severity: 50 });
   };
 
+  const handleDeleteProject = () => {
+    if (!currentProjectId || !confirm("¿Estás seguro de eliminar este proyecto? Esta acción no se puede deshacer.")) return;
+
+    setProjects(prev => {
+      const remaining = prev.filter(p => p.id !== currentProjectId);
+      if (remaining.length > 0) {
+        setCurrentProjectId(remaining[0].id);
+      } else {
+        setCurrentProjectId(null);
+      }
+      return remaining;
+    });
+  };
+
   const downloadSummary = async () => {
     if (weeklySummaryRef.current) {
       try {
@@ -467,6 +481,20 @@ export default function ConstructionControl() {
                     ))}
                 </SelectContent>
              </Select>
+             
+             <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="icon" className="h-9 w-9">
+                        <MoreHorizontal className="w-4 h-4" />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={handleDeleteProject} className="text-red-600 focus:text-red-600">
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Eliminar Proyecto
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+             </DropdownMenu>
              
              <Dialog open={newProjectOpen} onOpenChange={setNewProjectOpen}>
                 <DialogTrigger asChild>
