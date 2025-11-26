@@ -7,6 +7,7 @@ export interface Activity {
   progress: 0 | 25 | 50 | 75 | 100;
   completedAt?: string; // ISO date string
   lastUpdated?: string; // ISO date string
+  urgent?: boolean; // Priority marking
 }
 
 export interface CategoryGroup {

@@ -79,6 +79,11 @@ export const parseActivities = (text: string): CategoryGroup[] => {
         activityName = activityName.substring(currentCatClean.length).trim();
     }
     
+    // Remove "De muros y cajillos" prefix specifically for that category
+    if (currentCatClean.includes('Acabado')) {
+        activityName = activityName.replace(/^De\s+muros\s+y\s+cajillos\s+/, '');
+    }
+    
     activityName = activityName.replace(/^y\s+/, '');
     activityName = activityName.replace(/^\W+/, '');
     
@@ -92,7 +97,8 @@ export const parseActivities = (text: string): CategoryGroup[] => {
       name: activityName,
       notes: '',
       status: 'pending',
-      progress: 0
+      progress: 0,
+      urgent: false
     });
   };
 
